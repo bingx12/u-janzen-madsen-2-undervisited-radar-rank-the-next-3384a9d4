@@ -6,7 +6,7 @@ Reads one snapshot from $MAKEFUN_INPUT_DIR/<id>.in (default /input) and writes
 Python 3.13, standard library only, deterministic, no network, no randomness.
 
 Method (fitted on the 12 public practice snapshots, leave-one-week-out
-validated: mean practice score 0.73, 11 of 12 weeks pass the 0.4 bar):
+validated: mean practice score 0.77, 11 of 12 weeks pass the 0.4 bar):
 
 1.  Per game, fit a log-linear trend to its daily visits, winsorized at 3x the
     median so a one-day spike cannot masquerade as a level. The fit runs on
@@ -14,7 +14,9 @@ validated: mean practice score 0.73, 11 of 12 weeks pass the 0.4 bar):
     days ago is judged on its 3 real days, not on 11 zeros. The fit gives a
     current level and a daily growth rate.
 2.  Project 30 days ahead: daily visits grow geometrically at the fitted rate
-    (capped at +18%/day, floored at -5%/day) for a persistence horizon of
+    (capped at +18%/day, floored at -5%/day; a ramp measured over fewer than
+    5 active days is credited at most +10.5%/day, since a 4-day climb is
+    mostly launch noise) for a persistence horizon of
     25 days, longer for games with a high favorites share / long sessions
     (staying power), then flat. The projected 30-day total, divided by the
     visits still needed to reach 100,000, is the breakout score; a penalty
@@ -48,6 +50,8 @@ W_ACT = 0.7           # weight of active-window level vs last-7-day level
 PRIOR_SLOPE = 0.10    # daily growth assumed when fewer than 3 active days
 GROWTH_CAP = 0.18     # fastest daily growth credited
 GROWTH_FLOOR = -0.05  # slowest daily growth credited
+YOUNG_GROWTH_CAP = 0.105  # fastest daily growth credited to a launch ramp
+                        # measured over fewer than 5 active days
 HORIZON = 25.0        # days the fitted growth is projected to persist
 FAVR_W = 0.3          # horizon stretch per favorites share above 0.05
 SESS_W = 0.3          # horizon stretch per session length above 14 min
@@ -126,6 +130,13 @@ def game_score(game):
     horizon = max(1.0, min(30.0, horizon))
 
     growth = max(GROWTH_FLOOR, min(GROWTH_CAP, slope))
+    if len(active) < 5:
+        # A launch ramp measured over fewer than 5 days is mostly launch
+        # noise: a 4-day climb says little about the next 30 days, and
+        # crediting it at the full +18%/day lets one steep young ramp
+        # outrank steadier games. Cap its credited growth until the game
+        # has a longer history.
+        growth = min(growth, YOUNG_GROWTH_CAP)
     rate = 1.0 + growth
     projected = 0.0
     for t in range(1, 31):
